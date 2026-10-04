@@ -120,7 +120,8 @@ try {
           });
           const appearance = await attach.evaluate((button) => {
             const box = button.getBoundingClientRect();
-            const input = button.parentElement
+            const input = button
+              .closest(".composer")
               .querySelector("textarea")
               .getBoundingClientRect();
             const icon = button.querySelector("svg").getBoundingClientRect();
@@ -128,18 +129,29 @@ try {
               background: getComputedStyle(button).backgroundColor,
               width: box.width,
               iconWidth: icon.width,
-              leftOfInput: box.right <= input.left,
-              sameRow: box.top === input.top,
-              inToolbar: Boolean(button.closest(".composer-actions")),
+              belowInput: box.top >= input.bottom,
+              sameRow:
+                Math.abs(
+                  box.top +
+                    box.height / 2 -
+                    (() => {
+                      const r = button
+                        .closest(".composer-bottom")
+                        .querySelector(".composer-actions")
+                        .getBoundingClientRect();
+                      return r.top + r.height / 2;
+                    })(),
+                ) < 2,
+              inToolbar: Boolean(button.closest(".composer-bottom")),
             };
           });
           assert.deepEqual(appearance, {
             background: "rgba(0, 0, 0, 0)",
             width: 28,
             iconWidth: 16,
-            leftOfInput: true,
+            belowInput: true,
             sameRow: true,
-            inToolbar: false,
+            inToolbar: true,
           });
           await attach.hover();
           assert.equal(
@@ -325,13 +337,11 @@ try {
               json: { error: "fixture upload rejected" },
             }),
           );
-          await page
-            .locator('input[type="file"]')
-            .setInputFiles({
-              name: "reject.txt",
-              mimeType: "text/plain",
-              buffer: Buffer.from("rejected"),
-            });
+          await page.locator('input[type="file"]').setInputFiles({
+            name: "reject.txt",
+            mimeType: "text/plain",
+            buffer: Buffer.from("rejected"),
+          });
           await page
             .getByRole("alert")
             .filter({ hasText: "fixture upload rejected" })
@@ -351,13 +361,11 @@ try {
             await uploadGate;
             await route.continue();
           });
-          await page
-            .locator('input[type="file"]')
-            .setInputFiles({
-              name: "only attachment.txt",
-              mimeType: "text/plain",
-              buffer: Buffer.from("attachment without text"),
-            });
+          await page.locator('input[type="file"]').setInputFiles({
+            name: "only attachment.txt",
+            mimeType: "text/plain",
+            buffer: Buffer.from("attachment without text"),
+          });
           await uploadReady;
           assert.equal(
             await page

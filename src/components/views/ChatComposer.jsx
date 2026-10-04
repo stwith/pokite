@@ -129,6 +129,17 @@ export function ChatComposer({
           onChange={uploadFiles}
         />
         <div className="composer-input">
+          <Textarea
+            ref={textareaRef}
+            aria-label={t("消息")}
+            placeholder={sid ? t("回复…") : t("描述你想完成的任务…")}
+            value={draft}
+            disabled={unavailable}
+            onChange={(e) => draftChange(e.target.value)}
+            enterKeyHint="enter"
+          />
+        </div>
+        <div className="composer-bottom">
           <ComposerButton
             inputRef={textareaRef}
             onPress={() => fileInput.current?.click()}
@@ -145,17 +156,7 @@ export function ChatComposer({
               <Paperclip size={16} />
             )}
           </ComposerButton>
-          <Textarea
-            ref={textareaRef}
-            aria-label={t("消息")}
-            placeholder={sid ? t("回复…") : t("描述你想完成的任务…")}
-            value={draft}
-            disabled={unavailable}
-            onChange={(e) => draftChange(e.target.value)}
-            enterKeyHint="enter"
-          />
-        </div>
-        <div className="composer-bottom">
+
           <div className="composer-actions">
             <div className="model-picker">
               <CompactSelect

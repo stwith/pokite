@@ -35,7 +35,11 @@ export function codexFold(x, s) {
     }
     if (p.type === "turn_aborted") s.status = "interrupted";
     if (p.type === "error") {
-      s.executionIssue = executionIssue(p.error || p.message, p.willRetry === true, p.turn_id);
+      s.executionIssue = executionIssue(
+        p.error || p.message,
+        p.willRetry === true,
+        p.turn_id,
+      );
       s.status = p.willRetry === true ? "running" : "failed";
     }
   }
@@ -136,7 +140,8 @@ export class Codex {
     if (id && m.method === "error") {
       const issue = executionIssue(p.error, p.willRetry === true, p.turnId);
       if (issue) this.executionIssues.set(id, issue);
-      if (this.executionIssues.size > 200) this.executionIssues.delete(this.executionIssues.keys().next().value);
+      if (this.executionIssues.size > 200)
+        this.executionIssues.delete(this.executionIssues.keys().next().value);
     }
     if (
       ["item/started", "item/completed"].includes(m.method) &&
@@ -239,7 +244,9 @@ export class Codex {
       return "__unassigned";
     // Additional roots describe accessible context, not session membership.
     // A shared root such as the user's home must not absorb unrelated history.
-    const candidates = data.filter((p) => p.path === t.cwd && p.id !== "__unassigned");
+    const candidates = data.filter(
+      (p) => p.path === t.cwd && p.id !== "__unassigned",
+    );
     return candidates.length === 1 ? candidates[0].id : "__unassigned";
   }
   async listRaw() {
@@ -464,27 +471,61 @@ export class Codex {
     }
     return Promise.all(threads.map((t) => this.row(t)));
   }
+  async readThreadMetadata(id) {
+    try {
+      return await this.rpc.call("thread/read", {
+        threadId: id,
+        includeTurns: false,
+      });
+    } catch (error) {
+      // thread/start can precede the native SQLite index's first materialization.
+      if (error.status !== 404 || !this.control) throw error;
+      return this.control.call("thread/read", {
+        threadId: id,
+        includeTurns: false,
+      });
+    }
+  }
   async detail(id) {
-    const { thread } = await this.rpc.call("thread/read", {
-      threadId: id,
-      includeTurns: false,
-    });
+    const { thread } = await this.readThreadMetadata(id);
     const row = await this.row(thread, true);
     if (this.control) {
       try {
         const snapshotKey = String(thread.updatedAt);
-        const inspectTurns = !this.executionIssues.has(id) && this.errorSnapshots.get(id) !== snapshotKey;
-        const live = await this.control.call("thread/read", {
-          threadId: id,
-          includeTurns: inspectTurns,
-        });
+        const inspectTurns =
+          this.supportsTurnListing !== false &&
+          !this.executionIssues.has(id) &&
+          this.errorSnapshots.get(id) !== snapshotKey;
+        let live;
+        try {
+          live = await this.control.call("thread/read", {
+            threadId: id,
+            includeTurns: inspectTurns,
+          });
+        } catch (error) {
+          if (
+            !inspectTurns ||
+            !/list_turns is not supported/i.test(error.message)
+          )
+            throw error;
+          this.supportsTurnListing = false;
+          live = await this.control.call("thread/read", {
+            threadId: id,
+            includeTurns: false,
+          });
+        }
         if (inspectTurns) {
           this.errorSnapshots.set(id, snapshotKey);
-          if (this.errorSnapshots.size > 200) this.errorSnapshots.delete(this.errorSnapshots.keys().next().value);
+          if (this.errorSnapshots.size > 200)
+            this.errorSnapshots.delete(this.errorSnapshots.keys().next().value);
         }
         const latest = live.thread.turns?.at(-1);
         if (latest?.error) {
-          const issue = executionIssue(latest.error, latest.status === "inProgress", latest.id);
+          const issue = executionIssue(
+            latest.error,
+            latest.status === "inProgress",
+            latest.id,
+          );
           if (issue) this.executionIssues.set(id, issue);
         }
         if (live.thread.status?.type === "active")
@@ -575,7 +616,7 @@ export class Codex {
         ),
       }));
       const thread = sessionId
-        ? (await this.rpc.call("thread/read", { threadId: sessionId })).thread
+        ? (await this.readThreadMetadata(sessionId)).thread
         : null;
       return {
         options,
@@ -635,15 +676,29 @@ export class Codex {
         throw Object.assign(Error("等待桌面排队消息先完成"), {
           retrySafe: true,
         });
-      if (!this.owned.has(id))
-        await this.control.call("thread/resume", {
-          threadId: id,
-          excludeTurns: true,
-        });
-      const { thread } = await this.control.call("thread/read", {
-        threadId: id,
-        includeTurns: false,
-      });
+      let thread;
+      try {
+        try {
+          ({ thread } = await this.control.call("thread/read", {
+            threadId: id,
+            includeTurns: false,
+          }));
+        } catch (error) {
+          if (!/not found|not loaded|not materialized/i.test(error.message))
+            throw error;
+          await this.control.call("thread/resume", {
+            threadId: id,
+            excludeTurns: true,
+          });
+          ({ thread } = await this.control.call("thread/read", {
+            threadId: id,
+            includeTurns: false,
+          }));
+        }
+      } catch (error) {
+        // No user message has been queued; preflight failure is safe to retry.
+        throw Object.assign(error, { delivery: "not-sent" });
+      }
       if (thread.status?.type === "active")
         throw Object.assign(Error("当前轮次正在运行"), { retrySafe: true });
       const native = await this.control.call("thread/queue/list", {

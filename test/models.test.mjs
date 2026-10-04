@@ -81,3 +81,68 @@ test("session summaries do not load transcript bodies and share read revisions",
     row.revision,
   );
 });
+
+test("new Codex threads read live metadata before SQLite and tolerate unavailable turn listing", async () => {
+  const calls = [];
+  const thread = {
+    id: "new",
+    updatedAt: 1,
+    status: { type: "idle" },
+    model: "native-model",
+  };
+  const c = new Codex("fixture", "/tmp", {
+    control: {
+      on() {},
+      call: async (method, p) => {
+        calls.push({ method, p });
+        if (method === "model/list")
+          return { data: [{ model: "native-model", isDefault: true }] };
+        if (method === "thread/queue/list") return { data: [] };
+        if (p.includeTurns) throw Error("list_turns is not supported yet");
+        return { thread };
+      },
+    },
+  });
+  c.rpc.call = async () => {
+    throw Object.assign(Error("Session not found"), { status: 404 });
+  };
+  c.row = async () => ({
+    id: "new",
+    status: "unknown",
+    pending: [],
+    revision: "1",
+  });
+  const detail = await c.detail("new");
+  assert.equal(detail.status, "idle");
+  assert.notEqual(detail.offline, true);
+  assert.equal((await c.models({}, "new")).current, "native-model");
+  await c.detail("new");
+  assert.equal(calls.filter((x) => x.p.includeTurns === true).length, 1);
+  c.rpc.call = async () => {
+    throw Object.assign(Error("storage failure"), { status: 503 });
+  };
+  await assert.rejects(c.readThreadMetadata("new"), /storage failure/);
+});
+
+test("Codex sends to an already loaded Desktop thread without resuming it", async () => {
+  const calls = [];
+  const c = new Codex("fixture", "/tmp", {
+    control: {
+      on() {},
+      connect: async () => {},
+      call: async (method) => {
+        calls.push(method);
+        if (method === "thread/resume")
+          throw Error("list_turns is not supported yet");
+        if (method === "thread/read")
+          return { thread: { status: { type: "idle" } } };
+        if (method === "thread/queue/list") return { data: [] };
+        if (method === "thread/queue/add")
+          return { queuedSubmission: { id: "queued" } };
+      },
+    },
+  });
+  const result = await c.send("existing", "fixture", "request");
+  assert.equal(result.accepted, true);
+  assert.ok(!calls.includes("thread/resume"));
+});
