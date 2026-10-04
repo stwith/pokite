@@ -60,10 +60,7 @@ test("idle shared submission uses native append and preserves permissions", asyn
       .accepted,
     true,
   );
-  assert.deepEqual(calls.find((c) => c.method === "thread/resume").params, {
-    threadId: "s",
-    excludeTurns: true,
-  });
+  assert.equal(calls.some((c) => c.method === "thread/resume"), false);
   assert.deepEqual(
     calls.find((c) => c.method === "thread/settings/update").params,
     { threadId: "s", model: "m", effort: "high" },
