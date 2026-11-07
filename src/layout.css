@@ -1205,6 +1205,7 @@ html[data-viewport-compact="true"] .navigation-sheet .brand {
 .file-preview-meta { margin: 0; font-size: 12px; color: #647067; }
 .file-preview-body { min-height: 100px; min-width: 0; overflow: auto; }
 .file-preview-image { display: block; max-width: 100%; max-height: 75dvh; margin: 0 auto; object-fit: contain; }
+.file-preview-audio { display: block; width: 100%; margin: 24px 0 8px; }
 .file-preview-text { margin: 0; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.6 ui-monospace, monospace; background: #f4f6f5; border-radius: 6px; }
 .pdf-preview-controls { display: flex; align-items: center; justify-content: center; gap: 12px; position: sticky; top: 0; background: white; }
 .pdf-preview-controls span { min-width: 65px; text-align: center; font-size: 13px; }

@@ -16,6 +16,7 @@ export const en = {
   "预览文件不能超过 20 MB": "Preview files must be 20 MB or smaller",
   "此文件格式暂不支持预览": "This file format cannot be previewed yet",
   "文件较长，仅预览前 200 KB": "Showing the first 200 KB of this file",
+  "此浏览器无法播放该音频": "This browser cannot play this audio file",
   "PDF 预览失败：": "PDF preview failed: ",
   "PDF 页面": "PDF page",
   "上一页": "Previous page",

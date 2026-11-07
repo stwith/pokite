@@ -200,3 +200,32 @@ test("image/PDF signatures and safe text previews do not trust filename MIME", a
     "unsupported",
   );
 });
+
+test("audio previews require MP3, M4A and WAV signatures, not just the extension", async () => {
+  const kind = (name, bytes) => previewType(name, Buffer.from(bytes));
+  assert.deepEqual(kind("tag.mp3", [0x49, 0x44, 0x33, 4, 0, 0]), {
+    kind: "audio",
+    mime: "audio/mpeg",
+  });
+  assert.equal(kind("frame.mp3", [0xff, 0xfb, 0x90, 0x64]).mime, "audio/mpeg");
+  assert.equal(kind("fake.mp3", "<script>bad</script>").kind, "unsupported");
+  const ftyp = [0, 0, 0, 0x20, ...Buffer.from("ftypM4A ")];
+  assert.deepEqual(kind("memo.m4a", ftyp), { kind: "audio", mime: "audio/mp4" });
+  assert.equal(kind("fake.m4a", "not an mp4 box").kind, "unsupported");
+  assert.equal(kind("memo.mp3", ftyp).kind, "unsupported");
+  const riff = (type) => [...Buffer.from("RIFF"), 0x24, 0, 0, 0, ...Buffer.from(type)];
+  assert.deepEqual(kind("tone.wav", riff("WAVE")), { kind: "audio", mime: "audio/wav" });
+  assert.equal(kind("tone.wav", riff("WEBP")).kind, "unsupported");
+  // A real WAV round-trips through upload and preview as audio.
+  const wav = Buffer.alloc(44 + 800);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + 800, 4); wav.write("WAVE", 8);
+  wav.write("fmt ", 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write("data", 36); wav.writeUInt32LE(800, 40);
+  const uploaded = await (await upload("tone.wav", wav)).json();
+  assert.equal(uploaded.kind, "audio");
+  const value = await (await preview(uploaded.path)).json();
+  assert.equal(value.kind, "audio");
+  assert.equal(value.mime, "audio/wav");
+  assert.deepEqual(Buffer.from(value.base64, "base64"), wav);
+});

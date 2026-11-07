@@ -37,6 +37,21 @@ export function previewType(name, bytes) {
     return { kind: "image", mime: "image/webp" };
   if (ext === "pdf" && starts([37, 80, 68, 70, 45]))
     return { kind: "pdf", mime: "application/pdf" };
+  // Audio: an ID3 tag or an MPEG frame sync; an ISO-BMFF ftyp box; RIFF/WAVE.
+  if (
+    ext === "mp3" &&
+    (bytes.subarray(0, 3).toString("latin1") === "ID3" ||
+      (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0))
+  )
+    return { kind: "audio", mime: "audio/mpeg" };
+  if (ext === "m4a" && bytes.subarray(4, 8).toString("latin1") === "ftyp")
+    return { kind: "audio", mime: "audio/mp4" };
+  if (
+    ext === "wav" &&
+    bytes.subarray(0, 4).toString("latin1") === "RIFF" &&
+    bytes.subarray(8, 12).toString("latin1") === "WAVE"
+  )
+    return { kind: "audio", mime: "audio/wav" };
   if (
     (textExtensions.has(ext) ||
       /^(README|LICENSE|Dockerfile|Makefile)$/i.test(path.basename(name))) &&

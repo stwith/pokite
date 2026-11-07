@@ -11,7 +11,37 @@ import {
 const PdfPreview = lazy(() => import("./pdf-preview"));
 const MarkdownContent = lazy(() => import("./markdown-content"));
 
+// Audio plays from a same-origin Blob URL (seekable, no credential in any URL);
+// the URL is revoked when the preview closes.
+function AudioPreview({ file }) {
+  const [url, setUrl] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const binary = atob(file.base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const value = URL.createObjectURL(new Blob([bytes], { type: file.mime }));
+    setUrl(value);
+    setFailed(false);
+    return () => URL.revokeObjectURL(value);
+  }, [file.base64, file.mime]);
+  if (failed) return <p role="alert">{t("此浏览器无法播放该音频")}</p>;
+  if (!url) return <LoaderCircle className="spin" aria-label={t("加载中…")} />;
+  return (
+    <audio
+      className="file-preview-audio"
+      controls
+      controlsList="nodownload"
+      preload="metadata"
+      src={url}
+      aria-label={file.name}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 function PreviewBody({ file }) {
+  if (file.kind === "audio") return <AudioPreview file={file} />;
   if (file.kind === "image")
     return (
       <img

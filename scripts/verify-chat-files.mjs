@@ -36,6 +36,16 @@ const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN2sAAAAASUVORK5CYII=",
   "base64",
 );
+function wavFixture() {
+  const rate = 8000, samples = rate / 2, wav = Buffer.alloc(44 + samples * 2);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + samples * 2, 4); wav.write("WAVE", 8);
+  wav.write("fmt ", 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write("data", 36); wav.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++)
+    wav.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 8000), 44 + i * 2);
+  return wav;
+}
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pokite-files-ui-"));
 await fs.mkdir("artifacts/chat-files", { recursive: true });
 try {
@@ -45,6 +55,7 @@ try {
   );
   await fs.writeFile(path.join(dir, "photo.png"), png);
   await fs.writeFile(path.join(dir, "pages.pdf"), pdfFixture());
+  await fs.writeFile(path.join(dir, "tone.wav"), wavFixture());
   await fs.writeFile(
     path.join(dir, "notes.md"),
     "# Desktop Notes\n\n- one\n- two\n",
@@ -74,7 +85,7 @@ try {
             {
               id: "m",
               role: "assistant",
-              text: "[Desktop text](desktop.txt)\n![Desktop photo](photo.png)\n[Desktop PDF](pages.pdf)\n[Desktop Markdown](notes.md)\n[HTML source](unsafe.html)\n[Missing file](missing.txt)",
+              text: "[Desktop text](desktop.txt)\n![Desktop photo](photo.png)\n[Desktop PDF](pages.pdf)\n[Desktop Markdown](notes.md)\n[Desktop audio](tone.wav)\n[HTML source](unsafe.html)\n[Missing file](missing.txt)",
             },
           ],
           pending: [],
@@ -307,6 +318,26 @@ try {
             .getByRole("button", { name: /关闭|Close/ })
             .click();
           await page
+            .getByRole("button", { name: "Desktop audio", exact: true })
+            .click();
+          // The player must load metadata from its Blob URL (CSP media-src) and expose the duration.
+          await page.waitForFunction(() => {
+            const a = document.querySelector(".file-preview-audio");
+            return a?.readyState >= 1 && Math.abs(a.duration - 0.5) < 0.05;
+          });
+          assert.match(
+            await page.evaluate(() => document.querySelector(".file-preview-audio").src),
+            /^blob:/,
+          );
+          assert.equal(await page.getByRole("dialog").getByRole("alert").count(), 0);
+          await page.screenshot({
+            path: `artifacts/chat-files/${name}-${viewport.width}-audio.png`,
+          });
+          await page
+            .getByRole("dialog")
+            .getByRole("button", { name: /关闭|Close/ })
+            .click();
+          await page
             .getByRole("button", { name: "HTML source", exact: true })
             .click();
           await page
@@ -406,7 +437,7 @@ try {
           );
           assert.deepEqual(failures, []);
           console.log(
-            `${name} ${viewport.width}: uploads, durable drafts, newline/IME, authenticated previews, PDF pages/pixels, safe HTML and errors passed`,
+            `${name} ${viewport.width}: uploads, durable drafts, newline/IME, authenticated previews, PDF pages/pixels, audio playback, safe HTML and errors passed`,
           );
         } finally {
           await page.close();
