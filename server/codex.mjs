@@ -695,6 +695,20 @@ export class Codex {
             includeTurns: false,
           }));
         }
+        // Reading stored metadata succeeds even when no live executor is loaded.
+        // Resume only that case; reusing an already-loaded Desktop thread is essential.
+        if (thread.status?.type === "notLoaded") {
+          await this.control.call("thread/resume", {
+            threadId: id,
+            excludeTurns: true,
+          });
+          ({ thread } = await this.control.call("thread/read", {
+            threadId: id,
+            includeTurns: false,
+          }));
+          if (thread.status?.type === "notLoaded")
+            throw Error("会话尚未加载，请稍后重试");
+        }
       } catch (error) {
         // No user message has been queued; preflight failure is safe to retry.
         throw Object.assign(error, { delivery: "not-sent" });

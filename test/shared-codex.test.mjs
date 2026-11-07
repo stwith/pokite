@@ -4,14 +4,19 @@ import { EventEmitter } from "node:events";
 import { Codex } from "../server/adapters.mjs";
 import { SharedRpc } from "../server/shared-rpc.mjs";
 
-function harness({ busy = false, queued = false, afterHead = null } = {}) {
+function harness({ busy = false, queued = false, afterHead = null, unloaded = false, resumeStatus = "idle" } = {}) {
   const calls = [];
   let added = false;
+  let resumed = false;
   const control = Object.assign(new EventEmitter(), {
     connect: async () => {},
     close: () => {},
     call: async (method, params) => {
       calls.push({ method, params });
+      if (method === "thread/resume") {
+        resumed = true;
+        return {};
+      }
       if (method === "thread/queue/list")
         return {
           data: queued
@@ -21,7 +26,7 @@ function harness({ busy = false, queued = false, afterHead = null } = {}) {
               : [],
         };
       if (method === "thread/read")
-        return { thread: { status: { type: busy ? "active" : "idle" } } };
+        return { thread: { status: { type: unloaded ? resumed ? resumeStatus : "notLoaded" : busy ? "active" : "idle" } } };
       if (method === "thread/queue/add") {
         added = true;
         return { queuedSubmission: { id: "phone-item" } };
@@ -90,4 +95,21 @@ test("paused queue resumes only the phone item at its head", async () => {
 test("shared control refuses non-loopback endpoints", () => {
   assert.throws(() => new SharedRpc("ws://192.168.1.6:3233"), /loopback/);
   assert.throws(() => new SharedRpc("wss://example.com"), /loopback/);
+});
+test("stored notLoaded metadata resumes the original executor before queueing", async () => {
+  const { adapter, calls } = harness({ unloaded: true, afterHead: "phone-item" });
+  await adapter.send("s", "phone", "id");
+  const resume = calls.findIndex((c) => c.method === "thread/resume");
+  const append = calls.findIndex((c) => c.method === "thread/queue/add");
+  assert.ok(resume >= 0 && append > resume);
+  assert.equal(calls.filter((c) => c.method === "thread/resume").length, 1);
+  assert.deepEqual(calls[resume].params, { threadId: "s", excludeTurns: true });
+  assert.equal(calls.filter((c) => c.method === "thread/queue/add").length, 1);
+});
+test("resume that becomes active or remains unloaded never appends another message", async () => {
+  for (const resumeStatus of ["active", "notLoaded"]) {
+    const { adapter, calls } = harness({ unloaded: true, resumeStatus });
+    await assert.rejects(adapter.send("s", "phone", "id"));
+    assert.equal(calls.some((c) => c.method === "thread/queue/add" || c.method === "turn/interrupt"), false);
+  }
 });
