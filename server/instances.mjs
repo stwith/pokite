@@ -97,6 +97,10 @@ export function validateInstances(value) {
         if (!path.isAbsolute(instance.launchLog))
           throw Error("Instance launchLog must be absolute");
       }
+      if (instance.desktopStateFile !== undefined &&
+          (instance.provider !== "dsh" || typeof instance.desktopStateFile !== "string" ||
+           !path.isAbsolute(instance.desktopStateFile)))
+        throw Error("Invalid DeepSeek Desktop state file");
       if (instance.url) {
         const url = new URL(instance.url);
         if (

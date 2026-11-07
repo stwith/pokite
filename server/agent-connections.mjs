@@ -90,7 +90,11 @@ export class AgentConnections {
             : disconnected();
         } catch (error) {
           return disconnected(
-            error.code === "DSH_PAIRING_REQUIRED"
+            error.code === "DSH_DESKTOP_UNAVAILABLE"
+              ? error.message
+              : error.code === "DSH_PAIRING_REQUIRED" && instance.desktopStateFile
+              ? "DeepSeek Harness 桌面认证失效，请检查桌面连接插件"
+              : error.code === "DSH_PAIRING_REQUIRED"
               ? "DeepSeek Harness 需要配对：在电脑上运行 node scripts/pair-dsh.mjs"
               : undefined,
           );

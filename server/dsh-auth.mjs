@@ -20,10 +20,11 @@ export function pairingRequired(detail) {
 }
 
 export class DshAuth {
-  constructor(base, { file = stateFile("dsh-auth.json"), launchLog } = {}) {
+  constructor(base, { file = stateFile("dsh-auth.json"), launchLog, launchUrl } = {}) {
     this.origin = new URL(base).origin;
     this.file = file;
     this.launchLog = launchLog;
+    this.launchUrl = launchUrl;
   }
   // A damaged cookie store only costs a re-pair, so it reads as unpaired.
   read() {
@@ -111,7 +112,7 @@ export class DshAuth {
   recover() {
     this.recovering ??= (async () => {
       this.forget();
-      const launchUrl = this.launchUrlFromLog();
+      const launchUrl = this.launchUrl || this.launchUrlFromLog();
       if (!launchUrl) return false;
       try {
         await this.pair(launchUrl);

@@ -4,6 +4,7 @@ import WebSocket from "ws";
 import { textContent } from "./content.mjs";
 import { DshAuth, pairingRequired } from "./dsh-auth.mjs";
 import { DshRemote } from "./dsh-remote.mjs";
+import { readDesktopHost } from "./dsh-desktop.mjs";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // dsh 0.2 deduplicates prompts by UUID requestId; derive a stable one from
@@ -17,8 +18,9 @@ function promptRequestId(requestId) {
 const address = (sessionId) => ({ kind: "session", sessionId });
 
 export class Dsh {
-  constructor(url, { authFile, launchLog } = {}) {
+  constructor(url, { authFile, launchLog, desktopStateFile } = {}) {
     this.id = "dsh";
+    this.desktopStateFile = desktopStateFile;
     this.base = url || process.env.DSH_URL || "http://127.0.0.1:3080";
     this.auth = new DshAuth(this.base, {
       ...(authFile ? { file: authFile } : {}),
@@ -36,6 +38,7 @@ export class Dsh {
   // namespace/method with payload.args over /api/remote.mux. Detected once,
   // and again whenever a call hits a route the server no longer has.
   version() {
+    this.refreshDesktop();
     this.versionCheck ??= (async () => {
       const response = await this.fetchAuthorized("/api/session/list", {
         method: "POST",
@@ -62,6 +65,25 @@ export class Dsh {
       throw error;
     });
     return this.versionCheck;
+  }
+  refreshDesktop() {
+    if (!this.desktopStateFile) return;
+    const host = readDesktopHost(this.desktopStateFile);
+    if (this.desktopGeneration === host.generation && this.base === host.origin) return;
+    this.close();
+    this.socket = null;
+    this.controlCancel = null;
+    this.eventsCancel?.();
+    this.eventsCancel = null;
+    this.workspaceState = null;
+    this.workspaceWatch = null;
+    this.versionCheck = null;
+    this.pending.clear();
+    this.statusCache.clear();
+    this.base = host.origin;
+    this.remote.base = host.origin;
+    this.auth = new DshAuth(host.origin, { file: this.auth.file, launchUrl: host.url });
+    this.desktopGeneration = host.generation;
   }
   async rpc(method, args) {
     try {
@@ -264,6 +286,7 @@ export class Dsh {
     return response.ok;
   }
   async fetchAuthorized(route, init) {
+    this.refreshDesktop();
     let response = await fetch(this.base + route, {
       ...init,
       headers: this.headers(init.headers),
@@ -692,6 +715,7 @@ export class Dsh {
   close() {
     this.socket?.close();
     this.controlCancel?.();
+    this.eventsCancel?.();
     this.remote.close();
   }
 }

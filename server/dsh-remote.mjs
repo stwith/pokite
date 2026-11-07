@@ -103,6 +103,12 @@ export class DshRemote {
     };
   }
   close() {
-    this.mux?.terminate();
+    const socket = this.mux;
+    this.mux = null;
+    for (const [id, stream] of this.streams) {
+      this.streams.delete(id);
+      stream.end(Error("DeepSeek Harness 连接已断开"));
+    }
+    socket?.terminate();
   }
 }
