@@ -7,6 +7,7 @@ import {
   claudeCodeDiagnostics,
   remoteControlAccountNotice,
 } from "../server/claude-code-diagnostics.mjs";
+import { readDesktopHost } from "../server/dsh-desktop.mjs";
 import { sharedProfile } from "../server/shared-config.mjs";
 import { matchesProcessGeneration } from "../server/process-identity.mjs";
 
@@ -26,6 +27,9 @@ for (const instance of loadInstances()) {
       if (!shared) {
         status = "read-only";
         note = "Shared Desktop connection not configured";
+      } else if (!(await fs.access(shared.stateFile).then(() => true, () => false))) {
+        status = "stopped";
+        note = "Shared Desktop state not found; open Codex Desktop to start the shared backend";
       } else {
         const state = JSON.parse(await fs.readFile(shared.stateFile, "utf8"));
         if (
@@ -46,10 +50,15 @@ for (const instance of loadInstances()) {
           "Native store and shared backend reachable; RPC compatibility is covered by isolated tests";
       }
     } else if (instance.provider === "dsh") {
-      const response = await fetch(instance.url, {
+      // Desktop installs publish their origin through the state file; the
+      // root answers 401 without the launch token, which still proves it is up.
+      const base = instance.desktopStateFile
+        ? readDesktopHost(instance.desktopStateFile).origin
+        : instance.url || process.env.DSH_URL || "http://127.0.0.1:3080";
+      const response = await fetch(base, {
         signal: AbortSignal.timeout(3000),
       });
-      if (!response.ok) throw Error("DSH web service unavailable");
+      if (response.status >= 500) throw Error("DSH web service unavailable");
       note = "Existing web service reachable; no process started";
     } else if (instance.provider === "penguin") {
       const lock = JSON.parse(
