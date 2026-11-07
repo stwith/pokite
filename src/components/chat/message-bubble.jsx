@@ -2,6 +2,7 @@ import React, { lazy, Suspense } from "react";
 import { CopyButton } from "../copy-button";
 import { t } from "@/lib/i18n.js";
 import { stamp } from "@/lib/session";
+import { Button } from "../ui/button";
 
 const MarkdownContent = lazy(() => import("./markdown-content"));
 
@@ -20,6 +21,9 @@ export const MessageBubble = React.memo(function MessageBubble({
   text,
   time,
   fileContext,
+  choices,
+  choicesDisabled,
+  onChoice,
 }) {
   return (
     <article
@@ -30,6 +34,18 @@ export const MessageBubble = React.memo(function MessageBubble({
         <CopyButton url={text || ""} label={t("复制消息")} className="message-copy" />
       </div>
       <MessageContent text={text} fileContext={fileContext} />
+      {!!choices?.length && (
+        <div className="message-choices">
+          {choices.map((choice, index) => (
+            <Button key={index} variant="outline" size="sm"
+              disabled={choicesDisabled || !onChoice}
+              title={choice.message}
+              onClick={() => onChoice(choice.message)}>
+              {choice.label}
+            </Button>
+          ))}
+        </div>
+      )}
     </article>
   );
 });

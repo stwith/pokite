@@ -305,6 +305,12 @@ export default function App() {
           answer={answer}
           queueAction={queueAction}
           bottom={bottom}
+          onChoice={(message) => {
+            const existing = draftRef.current || "";
+            if (existing !== message && !existing.endsWith("\n\n" + message))
+              draftChange(existing.trim() ? existing + "\n\n" + message : message);
+            textareaRef.current?.focus();
+          }}
         />
         <ChatComposer
           sid={sid}

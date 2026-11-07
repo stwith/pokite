@@ -27,7 +27,13 @@ export function ConversationView({
   answer,
   queueAction,
   bottom,
+  onChoice,
 }) {
+  const messages = [...new Map(
+    [...(older?.messages || []), ...(detail?.messages || [])].map(m => [m.id, m]),
+  ).values()];
+  const lastUser = messages.findLastIndex(m => m.role === "user");
+  const latestChoices = messages.findLastIndex(m => m.choices?.length);
   function updateAnswer(approvalId, questionId, value) {
     const key = approvalAnswerKey(agent, sid, approvalId);
     setAnswers((previous) => ({
@@ -75,19 +81,17 @@ export function ConversationView({
               {historyBusy ? t("加载中…") : ""}
             </div>
           )}
-          {[
-            ...new Map(
-              [...(older?.messages || []), ...(detail?.messages || [])].map(
-                (m) => [m.id, m],
-              ),
-            ).values(),
-          ].map((m) => (
+          {messages.map((m, index) => (
             <MessageBubble
               key={m.id}
               role={m.role}
               text={m.text}
               time={m.time}
               fileContext={{ agent, sid, before: m.fileHistoryBefore }}
+              choices={m.choices}
+              choicesDisabled={busy || detail?.readOnly || detail?.canReply === false ||
+                index < lastUser || index !== latestChoices}
+              onChoice={onChoice}
             />
           ))}
           {detail?.pending?.map((p) => (

@@ -36,6 +36,24 @@ export function remoteSessionStatus(session) {
   return "unknown";
 }
 
+// Desktop renders this tool call as a recap with suggested next messages.
+// It is not a permission request and must never be answered as an approval.
+export function desktopWrapUps(content, messageId, time) {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((block) => {
+    if (block?.type !== "tool_use" || block.name !== "mcp__ccd_turn__wrap_up" ||
+        typeof block.id !== "string" || !block.input) return [];
+    const { recap, ask, actions } = block.input;
+    const text = [recap, ask].filter((s) => typeof s === "string" && s.trim()).join("\n\n");
+    if (!text) return [];
+    const choices = Array.isArray(actions) ? actions.filter((a) =>
+      a && typeof a.label === "string" && a.label.trim() && a.label.length <= 500 &&
+      typeof a.message === "string" && a.message.trim() && a.message.length <= 50000,
+    ).slice(0, 20).map(({ label, message }) => ({ label, message })) : [];
+    return [{ id: `${messageId}:${block.id}`, role: "assistant", text, time, choices }];
+  });
+}
+
 export function remoteMessages(events) {
   const rows = [...events].sort((a, b) => {
     const left = /^\d+$/.test(String(a.sequence_num))
@@ -74,6 +92,8 @@ export function remoteMessages(events) {
     const text = p.type === "user" ? userFacingText(raw) : raw;
     if (text)
       messages.set(id, { id, role: p.type, text, time: event.created_at });
+    if (p.type === "assistant")
+      for (const card of desktopWrapUps(blocks, id, event.created_at)) messages.set(card.id, card);
   }
   return {
     messages: [...messages.values()],

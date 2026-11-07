@@ -8,6 +8,7 @@ import {
   remoteSessionStatus,
   userEvent,
   nativeRequestId,
+  desktopWrapUps,
 } from "./claude-desktop-events.mjs";
 import {
   ClaudeModels,
@@ -311,9 +312,10 @@ export class ClaudeDesktopRemote {
                     .join("\n")
                 : "";
           const text = m.type === "user" ? userFacingText(plain) : plain;
-          return text
-            ? [{ id: m.uuid, role: m.type, text, time: m.timestamp }]
-            : [];
+          return [
+            ...(text ? [{ id: m.uuid, role: m.type, text, time: m.timestamp }] : []),
+            ...(m.type === "assistant" ? desktopWrapUps(content, m.uuid, m.timestamp) : []),
+          ];
         });
       cached = { messages, time: this.now() };
       this.pages.set(key, cached);

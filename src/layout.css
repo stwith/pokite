@@ -1210,3 +1210,17 @@ html[data-viewport-compact="true"] .navigation-sheet .brand {
 .pdf-preview-controls { display: flex; align-items: center; justify-content: center; gap: 12px; position: sticky; top: 0; background: white; }
 .pdf-preview-controls span { min-width: 65px; text-align: center; font-size: 13px; }
 .pdf-preview canvas { display: block; width: 100%; height: auto; }
+.message-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.message-choices button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+  text-align: left;
+}
