@@ -123,3 +123,29 @@ test("Hermes lists sessions Desktop created under the gateway (source local)", (
   const ids = new HermesDesktop(home).rows().map((r) => r.id);
   assert.deepEqual(ids, ["local-new", "legacy"]);
 });
+test("Hermes hides sub-agent runs and compression continuations, and names untitled sessions", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "pokite-hermes-"));
+  const db = new DatabaseSync(path.join(home, "state.db"));
+  db.exec(`CREATE TABLE sessions (id TEXT, source TEXT, created_source TEXT, title TEXT, cwd TEXT,
+    model TEXT, model_config TEXT, parent_session_id TEXT, started_at REAL, last_activity_at REAL,
+    message_count INT, end_reason TEXT, archived INT, hidden INT);
+    CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL)`);
+  const insert = db.prepare(`INSERT INTO sessions (id, source, title, model_config, parent_session_id,
+    end_reason, started_at) VALUES (?, 'desktop', ?, ?, ?, ?, ?)`);
+  insert.run("root", "Root", null, null, "compression", 1);
+  insert.run("delegate", null, JSON.stringify({ _delegate_from: "root" }), "root", "agent_close", 2);
+  insert.run("continuation", null, "{}", "root", null, 3);
+  insert.run("branch", "Branch", JSON.stringify({ _branched_from: "root" }), "root", null, 4);
+  insert.run("broken", "Broken config", "not json", null, null, 5);
+  insert.run("untitled", null, null, null, null, 6);
+  const message = db.prepare("INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, ?, ?, ?)");
+  message.run("untitled", "assistant", "hello", 1);
+  message.run("untitled", "user", "  first\n question  ", 2);
+  message.run("untitled", "user", "second", 3);
+  db.close();
+  const adapter = new HermesDesktop(home);
+  const rows = adapter.rows();
+  assert.deepEqual(rows.map((r) => r.id).sort(), ["branch", "broken", "root", "untitled"]);
+  const untitled = rows.find((r) => r.id === "untitled");
+  assert.equal(adapter.row(untitled, [], new Map()).title, "first question");
+});

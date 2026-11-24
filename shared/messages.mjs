@@ -365,7 +365,7 @@ export const en = {
   "服务重启，提交结果待确认；请检查原会话，避免重复发送。":
     "Service restarted; delivery is unconfirmed. Check the original session to avoid duplicates.",
   未分组: "Ungrouped",
-  未分配项目: "No project",
+  其他会话: "Other sessions",
   未发现可接入的本机会话: "No supported local sessions found",
   未命名会话: "Untitled session",
   未检测到: "Not detected: ",

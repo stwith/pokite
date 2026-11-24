@@ -74,12 +74,32 @@ export class HermesDesktop {
           db.prepare("PRAGMA table_info(sessions)").all().map((c) => c.name),
         );
         const desktop = columns.has("created_source")
-          ? "(source = 'desktop' OR created_source = 'desktop')"
-          : "source = 'desktop'";
+          ? "(s.source = 'desktop' OR s.created_source = 'desktop')"
+          : "s.source = 'desktop'";
+        // Hermes's own picker rule: roots plus branch/reset children. Sub-agent
+        // runs and compression continuations are part of their root session.
+        const marker = (name) =>
+          `CASE WHEN json_valid(s.model_config) THEN json_extract(s.model_config, '$.${name}') END`;
+        const listable = !columns.has("parent_session_id")
+          ? "1"
+          : `(s.parent_session_id IS NULL OR ${marker("_branched_from")} IS NOT NULL OR ${marker("_reset_from")} IS NOT NULL
+              OR EXISTS (SELECT 1 FROM sessions p WHERE p.id = s.parent_session_id AND p.end_reason IN
+                ('branched','session_reset','session_switch','idle','daily','suspended','resume_pending_expired')))
+             AND ${marker("_delegate_from")} IS NULL`;
+        // An untitled session is named by its first user message, as Hermes does.
+        const preview = db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'")
+          .get()
+          ? `CASE WHEN COALESCE(s.title,'') = '' THEN (SELECT m.content FROM messages m
+              WHERE m.session_id = s.id AND m.role = 'user' AND typeof(m.content) = 'text'
+              ORDER BY m.timestamp, m.id LIMIT 1) END`
+          : "NULL";
         // Metadata only: never parse entire transcripts to populate navigation.
         for (const row of db
           .prepare(
-            `SELECT id, title, cwd, model, started_at, last_activity_at AS last_active, message_count, end_reason FROM sessions WHERE ${desktop} AND COALESCE(archived,0)=0 AND COALESCE(hidden,0)=0 ORDER BY COALESCE(last_activity_at,started_at) DESC`,
+            `SELECT s.id, s.title, ${preview} AS preview, s.cwd, s.model, s.started_at, s.last_activity_at AS last_active, s.message_count, s.end_reason
+             FROM sessions s WHERE ${desktop} AND ${listable} AND COALESCE(s.archived,0)=0 AND COALESCE(s.hidden,0)=0
+             ORDER BY COALESCE(s.last_activity_at,s.started_at) DESC`,
           )
           .all()) {
           rows.push({ ...row, profile });
@@ -147,7 +167,10 @@ export class HermesDesktop {
     return {
       id: encode([row.profile, row.id]),
       projectId: this.projectId(row),
-      title: row.title || "未命名会话",
+      title:
+        row.title ||
+        String(row.preview || "").replace(/\s+/g, " ").trim().slice(0, 60) ||
+        "未命名会话",
       model: row.model,
       status:
         active?.running === true ||
@@ -182,7 +205,7 @@ export class HermesDesktop {
             id: this.projectId(row),
             name:
               (row.profile === "default" ? "" : row.profile + " · ") +
-              (row.cwd ? path.basename(row.cwd) : "未分配项目"),
+              (row.cwd ? path.basename(row.cwd) : "其他会话"),
             path: row.cwd || "",
             virtual: !row.cwd,
             canCreate: !!row.cwd,
