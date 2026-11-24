@@ -63,7 +63,7 @@ flowchart LR
 ```
 
 上图对应 **Codex Desktop、Hermes Desktop** 的共享方式：Codex 使用本地转发进程，
-Hermes 使用本地插件。DSH 和 Penguin 复用已有服务；Claude CLI 通过 SDK 恢复执行；
+Hermes 使用其 gateway 的本地客户端接口。DSH 和 Penguin 复用已有服务；Claude CLI 通过 SDK 恢复执行；
 不同接入不能一概称为相同的 Desktop 共享方式。
 
 ## Pokite 的取舍
@@ -85,7 +85,7 @@ Hermes 使用本地插件。DSH 和 Penguin 复用已有服务；Claude CLI 通�
 | 接入 | 查看 | 发送与执行方式 | 边界 |
 | --- | --- | --- | --- |
 | Codex Desktop，多实例 | 项目、会话、对话 | 共享 Desktop 原有后端，支持排队 | 实验性；需启用共享并重启对应 Desktop，版本敏感 |
-| Hermes Desktop | 按配置与目录分组的 Desktop 会话 | 本地插件恢复历史会话并使用原后端提交，支持 Pokite 排队 | 实验性；Desktop 保持连接；审批和模型切换在 Desktop 完成 |
+| Hermes Desktop | 按配置与目录分组的 Desktop 会话 | 通过 Hermes gateway 恢复历史会话并提交，支持排队 | 实验性；Desktop 保持连接；审批和模型切换在 Desktop 完成 |
 | DeepSeek Harness | 已有项目与会话 | 复用原生 Web API | 原服务需运行 |
 | PenguinHarness | 已有项目与会话 | 复用本地服务 | 已有会话不支持切换模型 |
 | Claude Code CLI | 本地 CLI 会话 | Agent SDK 恢复执行 | 不共享 Desktop；不要与外部 CLI 同时写同一会话 |
@@ -130,20 +130,19 @@ npm run setup -- --enable-codex
 
 ## Hermes Desktop 接入
 
-```sh
-node scripts/setup-hermes-sharing.mjs       # 默认配置
-node scripts/setup-hermes-sharing.mjs main  # 使用 main 配置时另外执行
-```
+适用于 Hermes 0.23 及以上，无需安装插件。Pokite 和 Hermes 自带的 CLI、TUI、
+桌面版一样，通过本用户专属的 `~/.hermes/gateway.sock` 申请一次性凭证，再访问
+本机的 Hermes gateway。gateway 服务的所有 profile 都会出现在 Pokite 中。
 
-等待 Hermes 任务结束后重新打开 Hermes Desktop，再运行发现与配置流程。已有
-`~/Library/Application Support/Pokite/state/instances.json` 的安装需增加 `provider: "hermesDesktop"`、名称和 Hermes
-根目录（通常 `~/.hermes`）。不要覆盖其他实例配置。
+已有 `~/Library/Application Support/Pokite/state/instances.json` 的安装需增加
+`provider: "hermesDesktop"`、名称和 Hermes 根目录（通常 `~/.hermes`）。不要覆盖
+其他实例配置。
 
-插件安装在 Hermes 的 `plugins/pokite`，只提供本机会话快照、新建和发送接口，
-沿用 Hermes 后端认证。不会修改 Hermes 应用包，不申请覆盖内置工具，也不启动
-第二个 Agent 后端。历史会话在发送时由本地插件恢复，无需先在桌面点开。模型调用
-失败仍由原模型服务处理，Pokite 显示原生错误。停用可运行 `hermes plugins disable pokite`
-（命名配置加 `--profile main`），然后重启 Hermes；不删除会话。
+消息进入 Hermes 自己的会话队列，会话忙时自动排队；重试不会重复提交。Pokite 断开
+连接不会结束会话，也不会中断正在运行的任务。审批和模型切换仍在 Desktop 完成。
+旧版 Pokite 安装过 `plugins/pokite` 插件，现在已不需要，可运行
+`hermes plugins disable pokite`（命名配置加 `--profile main`）停用。详见
+[Hermes 接入说明](integrations/hermes-desktop/README.md)。
 
 ## 网络与认证
 

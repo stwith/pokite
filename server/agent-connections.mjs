@@ -114,17 +114,10 @@ export class AgentConnections {
       }
       case "hermesDesktop": {
         if (!adapter) return disconnected();
-        const clients = await adapter.connections();
-        const checks = await Promise.allSettled(
-          clients.map((client) => client.get("/api/plugins/pokite/sessions")),
-        );
-        return checks.some(
-          (result) =>
-            result.status === "fulfilled" &&
-            [1, 2].includes(result.value.version),
-        )
+        // A reachable control socket that serves at least one profile.
+        return (await adapter.connections()).size
           ? { connected: true }
-          : disconnected("请打开 Hermes Desktop 并确认共享插件已安装");
+          : disconnected("请打开 Hermes Desktop，等待其后台服务就绪");
       }
       case "claude": {
         if (!report.tools?.claude)

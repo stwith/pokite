@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
@@ -31,15 +30,6 @@ export function installSetupRoutes(
       ) {
         script = "setup-codex-sharing.mjs";
         args = ["--enable", "--instance", instance.id];
-      }
-      if (instance.provider === "hermesDesktop") {
-        const installed = await fs
-          .access(path.join(instance.home, "plugins/pokite/plugin.yaml"))
-          .then(
-            () => true,
-            () => false,
-          );
-        if (!installed) script = "setup-hermes-sharing.mjs";
       }
       if (
         ["claudeDesktop", "claudeDesktopCode"].includes(instance.provider) &&

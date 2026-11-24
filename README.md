@@ -64,7 +64,7 @@ flowchart LR
 ```
 
 This diagram describes the **Codex Desktop and Hermes Desktop** sharing path.
-Codex uses a local forwarding process; Hermes uses a local plugin. DSH and
+Codex uses a local forwarding process; Hermes uses its gateway's local client API. DSH and
 Penguin reuse their services. Claude CLI resumes through the SDK. They are not interchangeable transports.
 
 ## Why Pokite?
@@ -87,7 +87,7 @@ universal plug-and-play access to every installed AI app.
 | Integration | Read | Reply transport | Limits |
 | --- | --- | --- | --- |
 | Codex Desktop, multiple profiles | Projects, sessions, conversation | Shared Desktop backend with queued follow-ups | Experimental; sharing setup and Desktop restart required; version-sensitive |
-| Hermes Desktop | Desktop sessions grouped by profile and directory | Local plugin restores history and submits through the Desktop backend; Pokite queue | Experimental; Desktop must be connected; approve tools and switch models in Desktop |
+| Hermes Desktop | Desktop sessions grouped by profile and directory | Resumes history and submits through the Hermes gateway; Pokite queue | Experimental; Desktop must be connected; approve tools and switch models in Desktop |
 | DeepSeek Harness | Existing projects and sessions | Native web API | Existing service must be running |
 | PenguinHarness | Existing projects and sessions | Existing local service | Cannot change the model of an existing session |
 | Claude Code CLI | Local CLI history | Agent SDK session resume | Not Desktop sharing; do not write concurrently with an external CLI |
@@ -97,9 +97,8 @@ universal plug-and-play access to every installed AI app.
 The independent **Claude Code CLI** integration excludes Desktop-owned sessions.
 The Desktop adapter discovers the current account’s cloud projects and unified Chat/Cowork sessions. Connected Desktop Code bridges are grouped separately by their original local workspace. Discovering an installed agent does not mean it is connected or writable.
 
-Hermes Desktop requires a local plugin: run `node scripts/setup-hermes-sharing.mjs`
-(also pass the profile name for a named profile), then reopen Hermes after its tasks finish.
-See [Hermes setup and limitations](integrations/hermes-desktop/README.md).
+Hermes Desktop (0.23+) needs no plugin: Pokite connects to the running Hermes gateway the way
+Hermes's own clients do. See [Hermes details and limitations](integrations/hermes-desktop/README.md).
 
 Claude Desktop Chat/Cowork uses a local request broker: Desktop keys, cookies and OAuth tokens
 stay inside that native process. Run `npm run setup:cowork`, then enable Claude Desktop

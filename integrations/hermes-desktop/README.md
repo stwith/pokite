@@ -1,41 +1,33 @@
-# Hermes Desktop Local Bridge
+# Hermes Desktop
 
-Experimental macOS integration. Verified against the locally installed Hermes
-Desktop 0.17.0 shell and its 0.20.4 runtime. Internal gateway APIs can change;
-an HTTP endpoint alone does not imply compatibility with every Hermes release.
+Experimental macOS integration. Verified against Hermes 0.23.3, where the
+Desktop app is a client of one launchd-supervised gateway per Hermes home.
+Internal gateway APIs can change between Hermes releases.
 
-Run `node scripts/setup-hermes-sharing.mjs` from the Pokite repository. For a
-named Hermes profile, also run `node scripts/setup-hermes-sharing.mjs main`,
-substituting the profile name. Restart Hermes after its tasks finish. Add a
-`hermesDesktop` provider instance with the Hermes root as `home` to an existing
-Pokite configuration; fresh discovery includes it automatically.
+No Hermes plugin or setup step is needed. Add a `hermesDesktop` provider
+instance with the Hermes root (usually `~/.hermes`) as `home`; fresh discovery
+includes it automatically. Every profile the gateway serves appears in Pokite.
 
-The installer enables a narrowly scoped dashboard API plugin. It does not grant
-built-in tool overrides, replace the app bundle, start another agent, or expose
-a new listener. Pokite discovers only same-user Python children of Hermes.app,
-reads their ephemeral session credential in memory, and reaches their existing
-loopback HTTP endpoint. Credentials are never sent to the browser or logged.
+Pokite connects the way Hermes's own CLI, TUI and Desktop do. It asks the
+owner-only control socket (`<home>/gateway.sock`) to identify the gateway and to
+mint single-use, 30-second tickets, then calls the gateway's loopback API with
+them: REST for transcripts (`x-hermes-gateway-ticket`), and the
+`hermes-gateway-v1` WebSocket for `session.active_list`, `session.resume`,
+`session.create` and `prompt.submit`. Tickets are never logged or sent to the
+browser. Navigation metadata is read from each profile's `state.db`.
 
-Direct WebSocket prompt submission is intentionally NOT used: Hermes rebinds
-the session event transport to the sender. The plugin binds the original owner
-before invoking the native prompt handler. Read-only snapshots include running,
-waiting and retained error state without changing session ownership.
+Sending attaches with `session.resume` (`omit_messages`) and admits the prompt
+into Hermes's own per-session FIFO, so a busy session queues natively. The
+`input_id` is derived from Pokite's queue request ID: a retried item is the
+same admission, never a second prompt. An answered refusal is reported as not
+sent; a lost answer stays uncertain and is not replayed. Pokite closes its
+socket without `session.detach`, which Hermes treats as an unwatched session,
+never as an end; the turn keeps running. New sessions use Desktop's `gui`
+surface, so they list in Desktop as well.
 
-Protocol v2 restores historical sessions on send through an existing Desktop
-transport, retaining the stored conversation ID. Reading history never resumes
-execution. Desktop must be running and connected. New sessions require an
-existing Desktop connection and an existing project. Native approvals and model
-selection remain in Desktop. Pokite's queue handles busy sessions; it does not
-replay uncertain submissions. Polling exposes snapshots rather than a second
-native event subscription.
+Native approvals and model selection remain in Desktop. A session waiting for
+approval shows as waiting in Pokite.
 
-Disable with `hermes plugins disable pokite`, or
-`hermes --profile main plugins disable pokite`, then restart Hermes. Removing
-the corresponding `plugins/pokite` directory afterward removes the plugin;
-accounts and session databases remain untouched.
-
-Real-device verification is separate from browser tests. The initial real
-Desktop test confirmed phone-origin text in the original conversation, continued
-Desktop event delivery, and the same upstream HTTP 503 error in both clients.
-That verifies the control path, not a successful model response on an unavailable
-provider account.
+Earlier Pokite releases installed a `plugins/pokite` dashboard plugin. Hermes
+0.23 no longer exposes what it relied on; remove it with
+`hermes plugins disable pokite` (add `--profile <name>` for a named profile).

@@ -8,6 +8,7 @@ import {
   remoteControlAccountNotice,
 } from "../server/claude-code-diagnostics.mjs";
 import { readDesktopHost } from "../server/dsh-desktop.mjs";
+import { discoverHermesGateway } from "../server/hermes-desktop-client.mjs";
 import { sharedProfile } from "../server/shared-config.mjs";
 import { matchesProcessGeneration } from "../server/process-identity.mjs";
 
@@ -72,6 +73,10 @@ for (const instance of loadInstances()) {
       });
       if (response.status >= 500) throw Error("Penguin service unavailable");
       note = "Existing local service reachable; no process started";
+    } else if (instance.provider === "hermesDesktop") {
+      const gateway = await discoverHermesGateway(instance.home);
+      note =
+        "Gateway reachable; profiles: " + [...gateway.profiles.keys()].join(", ");
     } else if (instance.provider === "claudeDesktopCode") {
       const diagnostics = await claudeCodeDiagnostics();
       status = "check-required";

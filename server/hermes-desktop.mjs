@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createHash, randomUUID } from "node:crypto";
 import {
-  discoverHermesBackends,
-  HermesDesktopClient,
+  discoverHermesGateway,
+  HermesGatewayClient,
 } from "./hermes-desktop-client.mjs";
 
 const encode = (value) =>
@@ -20,6 +21,10 @@ function decode(value) {
   } catch {}
   throw Object.assign(new Error("Invalid Hermes identifier"), { status: 400 });
 }
+const unavailable = () =>
+  Object.assign(new Error("请打开 Hermes Desktop，等待其后台服务就绪。"), {
+    delivery: "not-sent",
+  });
 const text = (content) =>
   typeof content === "string"
     ? content
@@ -33,7 +38,7 @@ const text = (content) =>
 export class HermesDesktop {
   constructor(
     home,
-    { discover = discoverHermesBackends, Client = HermesDesktopClient } = {},
+    { discover = discoverHermesGateway, Client = HermesGatewayClient } = {},
   ) {
     this.home = home;
     this.discover = discover;
@@ -64,10 +69,17 @@ export class HermesDesktop {
       if (!fs.existsSync(file)) continue;
       const db = new DatabaseSync(file, { readOnly: true });
       try {
+        // Hermes 0.23 records Desktop sessions as source 'local', created_source 'desktop'.
+        const columns = new Set(
+          db.prepare("PRAGMA table_info(sessions)").all().map((c) => c.name),
+        );
+        const desktop = columns.has("created_source")
+          ? "(source = 'desktop' OR created_source = 'desktop')"
+          : "source = 'desktop'";
         // Metadata only: never parse entire transcripts to populate navigation.
         for (const row of db
           .prepare(
-            "SELECT id, title, cwd, model, started_at, last_activity_at AS last_active, message_count, end_reason FROM sessions WHERE source = 'desktop' AND COALESCE(archived,0)=0 AND COALESCE(hidden,0)=0 ORDER BY COALESCE(last_activity_at,started_at) DESC",
+            `SELECT id, title, cwd, model, started_at, last_activity_at AS last_active, message_count, end_reason FROM sessions WHERE ${desktop} AND COALESCE(archived,0)=0 AND COALESCE(hidden,0)=0 ORDER BY COALESCE(last_activity_at,started_at) DESC`,
           )
           .all()) {
           rows.push({ ...row, profile });
@@ -78,46 +90,41 @@ export class HermesDesktop {
     }
     return rows;
   }
+  // profile name -> client for every profile the running gateway serves.
   async connections() {
     if (this.discovering) return this.discovering;
-    if (Date.now() < (this.discoveredUntil || 0))
-      return [...this.clients.values()];
+    if (Date.now() < (this.discoveredUntil || 0)) return this.clients;
     this.discovering = (async () => {
-      const endpoints = await this.discover(this.home);
-      const current = new Set(endpoints.map((e) => e.pid));
-      for (const [pid, client] of this.clients)
-        if (!current.has(pid)) {
-          client.close();
-          this.clients.delete(pid);
-        }
-      for (const endpoint of endpoints)
-        if (!this.clients.has(endpoint.pid)) {
-          const client = new this.Client(endpoint);
-          this.clients.set(endpoint.pid, client);
-        }
+      let gateway = null;
+      try {
+        gateway = await this.discover(this.home);
+      } catch {}
+      if (gateway?.instanceId !== this.instanceId) {
+        this.clients = new Map();
+        this.instanceId = gateway?.instanceId;
+        for (const profile of gateway?.profiles.keys() || [])
+          this.clients.set(profile, new this.Client(gateway, profile));
+      }
       this.discoveredUntil = Date.now() + 2000;
-      return [...this.clients.values()];
+      return this.clients;
     })().finally(() => {
       this.discovering = null;
     });
     return this.discovering;
   }
   async live() {
+    if (this.liveCache && Date.now() < this.liveCache.until) return this.liveCache.rows;
     const clients = await this.connections();
     const rows = [];
-    this.resumeClients = new Map();
-    for (const client of clients) {
-      let result;
+    for (const [profile, client] of clients) {
       try {
-        result = await client.get("/api/plugins/pokite/sessions");
-      } catch (error) {
-        if (error.status === 404) continue;
-        throw error;
-      }
-      if (![1, 2].includes(result.version)) throw new Error("Hermes 本地插件版本不兼容");
-      if (result.version === 2 && result.can_resume) this.resumeClients.set(client.endpoint.profile, client);
-      for (const session of result.sessions) rows.push({ ...session, client });
+        const { sessions = [] } = await client.session((c) =>
+          c.rpc("session.active_list"),
+        );
+        for (const s of sessions) rows.push({ ...s, profile });
+      } catch {}
     }
+    this.liveCache = { rows, until: Date.now() + 1500 };
     return rows;
   }
   subscribeChanges(notify) {
@@ -129,21 +136,22 @@ export class HermesDesktop {
   projectId(row) {
     return encode([row.profile, row.cwd || ""]);
   }
-  resumeClient(profile) {
-    return this.resumeClients?.get(profile) || this.resumeClients?.get("default");
-  }
-  row(row, live) {
-    const active = live.find((s) => s.session_key === row.id);
-    const failure = active?.inflight?.error;
-    const writable = !!active || !!this.resumeClient(row.profile);
+  row(row, live, clients = this.clients) {
+    // session_key is the stored ID; the authority feed names it session_id.
+    const active = live.find(
+      (s) =>
+        s.profile === row.profile &&
+        (s.session_key || s.session_id || s.id) === row.id,
+    );
+    const writable = clients.has(row.profile);
     return {
       id: encode([row.profile, row.id]),
       projectId: this.projectId(row),
       title: row.title || "未命名会话",
       model: row.model,
-      status: failure
-        ? "failed"
-        : ["working", "starting"].includes(active?.status)
+      status:
+        active?.running === true ||
+        ["working", "starting", "running"].includes(active?.status)
           ? "running"
           : active?.status === "waiting"
             ? "waiting"
@@ -158,11 +166,10 @@ export class HermesDesktop {
       ...(!writable
         ? {
             readOnlyReason:
-              "请打开 Hermes Desktop 并确认本地共享插件已更新。",
+              clients.size
+                ? "Hermes 后台服务未加载此 profile。"
+                : "请打开 Hermes Desktop，等待其后台服务就绪。",
           }
-        : {}),
-      ...(failure
-        ? { executionIssue: { message: failure, retrying: false } }
         : {}),
     };
   }
@@ -201,19 +208,13 @@ export class HermesDesktop {
       });
     return row;
   }
-  async reader(profile) {
-    const clients = await this.connections();
-    const client =
-      clients.find((c) => c.endpoint.profile === profile) ||
-      clients.find((c) => c.endpoint.profile === "default");
-    if (!client)
-      throw Object.assign(new Error("请先打开 Hermes Desktop。"), {
-        delivery: "not-sent",
-      });
+  async client(profile) {
+    const client = (await this.connections()).get(profile);
+    if (!client) throw unavailable();
     return client;
   }
   async page(row, offset = 0) {
-    const client = await this.reader(row.profile);
+    const client = await this.client(row.profile);
     const result = await client.get(
       `/api/sessions/${encodeURIComponent(row.id)}/messages?` +
         new URLSearchParams({
@@ -246,32 +247,18 @@ export class HermesDesktop {
   async detail(id) {
     const row = this.find(id);
     const [live, history] = await Promise.all([this.live(), this.page(row)]);
-    const active = live.find((s) => s.session_key === row.id);
-    const turn = active?.inflight;
-    if (turn && ["working", "starting"].includes(active.status)) {
-      if (
-        turn.user &&
-        !history.messages.some((m) => m.role === "user" && m.text === turn.user)
-      )
-        history.messages.push({
-          id: "live-user-" + active.id,
-          role: "user",
-          text: turn.user,
-        });
-      if (turn.assistant)
-        history.messages.push({
-          id: "live-assistant-" + active.id,
-          role: "assistant",
-          text: turn.assistant,
-        });
-    }
-    const progress = active?.progress;
-    const executionProgress = ["working", "starting"].includes(active?.status)
-      ? progress === "compacting" ? "正在压缩历史上下文，完成后继续回复"
-        : progress === "starting" || active.status === "starting" ? "正在恢复会话并准备模型"
-          : turn?.assistant ? "正在生成回复" : "正在等待模型响应"
-      : undefined;
-    return { ...this.row(row, live), ...history, executionProgress, pending: [] };
+    const detail = this.row(row, live);
+    return {
+      ...detail,
+      ...history,
+      executionProgress:
+        detail.status === "running"
+          ? "Hermes 正在处理这条会话"
+          : detail.status === "waiting"
+            ? "等待在 Hermes Desktop 中确认"
+            : undefined,
+      pending: [],
+    };
   }
   async history(id, cursor) {
     if (!/^\d+$/.test(cursor) || Number(cursor) > 1000000)
@@ -285,27 +272,46 @@ export class HermesDesktop {
       reason: "沿用 Hermes Desktop 当前模型",
     };
   }
-  async send(id, message) {
+  // Attach (without the transcript), then admit the prompt into Hermes's own
+  // per-session FIFO. input_id makes a retried queue item the same admission.
+  async send(id, message, requestId) {
     const row = this.find(id);
-    const active = (await this.live()).find((s) => s.session_key === row.id);
-    // The plugin dispatches using the original Desktop transport. Direct RPC
-    // prompt.submit also steals ownership, even without session.resume.
-    const client = active?.client || this.resumeClient(row.profile);
-    if (!client)
-      throw Object.assign(new Error("请先在 Hermes Desktop 打开此会话。"), {
-        delivery: "not-sent",
-      });
-    if (["working", "starting", "waiting"].includes(active?.status))
-      throw Object.assign(new Error("等待 Hermes 当前任务结束"), {
-        retrySafe: true,
-      });
-    const result = await client.post("/api/plugins/pokite/send", {
-      session_id: active?.id || row.id,
-      ...(!active ? { stored_session_id: row.id, profile: row.profile } : {}),
-      text: message,
+    const client = await this.client(row.profile);
+    const inputId =
+      "pokite-" +
+      createHash("sha256")
+        .update(String(requestId || randomUUID()))
+        .digest("hex")
+        .slice(0, 32);
+    const receipt = await client.session(async (c) => {
+      let attached;
+      try {
+        attached = await c.rpc("session.resume", {
+          session_id: row.id,
+          omit_messages: true,
+        });
+      } catch (error) {
+        throw Object.assign(error, { delivery: "not-sent" });
+      }
+      try {
+        return await c.rpc(
+          "prompt.submit",
+          {
+            session_id: attached.session_id || row.id,
+            text: message,
+            input_id: inputId,
+          },
+          60000,
+        );
+      } catch (error) {
+        // An answered refusal admitted nothing; a lost answer stays uncertain.
+        if (error.refused) error.delivery = "not-sent";
+        throw error;
+      }
     });
+    this.liveCache = null;
     this.onChange?.();
-    return { accepted: true, status: result.status };
+    return { accepted: true, status: receipt?.status };
   }
   async create(project) {
     const [profile, cwd] = decode(project.id);
@@ -313,14 +319,17 @@ export class HermesDesktop {
       !(await this.projects()).some((p) => p.id === project.id && p.canCreate)
     )
       throw new Error("请选择已有项目");
-    const client = await this.reader(profile);
-    const result = await client.post("/api/plugins/pokite/create", {
-      cwd,
-      profile,
-    });
-    const id = encode([profile, result.stored_session_id]);
+    const client = await this.client(profile);
+    const result = await client.session((c) =>
+      // "gui" is Desktop's surface: the session lists in Desktop and here.
+      c.rpc("session.create", { cwd, cwd_explicit: true, source: "gui" }),
+    );
+    const storedId = result.stored_session_id || result.session_id;
+    if (typeof storedId !== "string" || !storedId)
+      throw new Error("Hermes 未返回会话编号");
+    const id = encode([profile, storedId]);
     this.created.set(id, {
-      id: result.stored_session_id,
+      id: storedId,
       profile,
       cwd,
       started_at: Date.now() / 1000,
@@ -329,7 +338,7 @@ export class HermesDesktop {
     return { id, projectId: project.id };
   }
   close() {
-    for (const client of this.clients.values()) client.close();
-    this.clients.clear();
+    this.clients = new Map();
+    this.instanceId = undefined;
   }
 }
