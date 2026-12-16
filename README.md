@@ -208,6 +208,8 @@ Settings → Disconnect in the sidebar clears this browser's access code and ret
 
 ```sh
 node scripts/start.mjs  # Background web service
+node scripts/service.mjs install  # Run as a launchd agent: starts at login, restarts on exit
+                                  # (uninstall | restart | status; start/stop then go through launchd)
 node scripts/stop.mjs   # Drain pending submissions before stopping
 npm test
 npm run build

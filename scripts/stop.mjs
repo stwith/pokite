@@ -5,6 +5,11 @@ import { fileURLToPath } from "node:url";
 import { matchesProcessGeneration } from "../server/process-identity.mjs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import * as service from "./service.mjs";
+if (service.installed() && (await service.stop())) {
+  console.log("Pokite stopped (launchd); it starts again at login or with node scripts/start.mjs");
+  process.exit();
+}
 const local = stateDirectory();
 const state = JSON.parse(
   await fs.readFile(path.join(local, "server-state.json"), "utf8"),

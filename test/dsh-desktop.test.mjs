@@ -96,3 +96,21 @@ test("Desktop reconnect follows changed ports and credentials without replaying 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Model catalog follows its 0.3 route and falls back to the 0.2 one", async () => {
+  for (const [served, expected] of [["models/catalog", 1], ["session/modelCatalog", 2]]) {
+    const dsh = new Dsh("http://127.0.0.1:1");
+    const calls = [];
+    dsh.remote.call = async (route) => {
+      calls.push(route);
+      if (route !== served) throw Object.assign(Error("HTTP 404"), { httpStatus: 404 });
+      return { groups: [] };
+    };
+    assert.deepEqual(await dsh.modelCatalog(), { groups: [] });
+    assert.equal(calls.length, expected);
+    await dsh.modelCatalog();
+    assert.equal(calls.at(-1), served);
+    assert.equal(calls.length, expected + 1);
+    dsh.close();
+  }
+});

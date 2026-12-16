@@ -78,6 +78,7 @@ export class Dsh {
     this.workspaceState = null;
     this.workspaceWatch = null;
     this.versionCheck = null;
+    this.catalogRoute = null;
     this.pending.clear();
     this.statusCache.clear();
     this.base = host.origin;
@@ -557,11 +558,25 @@ export class Dsh {
       historyCursor: h.events[0]?.event?.seq,
     };
   }
+  // 0.2 served the catalog as session/modelCatalog; 0.3 moved it to models/catalog.
+  async modelCatalog() {
+    if (this.catalogRoute) return this.remote.call(this.catalogRoute, {});
+    for (const route of ["models/catalog", "session/modelCatalog"]) {
+      try {
+        const catalog = await this.remote.call(route, {});
+        this.catalogRoute = route;
+        return catalog;
+      } catch (error) {
+        if (error.httpStatus !== 404) throw error;
+      }
+    }
+    throw Object.assign(Error("DeepSeek Harness HTTP 404"), { httpStatus: 404 });
+  }
   async models(p, sessionId) {
     let x;
     if ((await this.version()) === 2) {
       const [catalog, projections] = await Promise.all([
-        this.rpc("session/modelCatalog", {}),
+        this.modelCatalog(),
         sessionId
           ? this.rpc("session/projections", { request: { sessionId } })
           : null,

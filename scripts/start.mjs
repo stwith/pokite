@@ -3,6 +3,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import * as service from "./service.mjs";
+if (service.installed()) {
+  try {
+    const state = await service.start();
+    console.log("Pokite ready (launchd), PID " + state.pid + ", port " + state.port);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+  process.exit();
+}
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const local = stateDirectory();
 fs.mkdirSync(local, { recursive: true, mode: 0o700 });

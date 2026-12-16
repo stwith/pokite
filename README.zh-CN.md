@@ -208,6 +208,8 @@ HTTP 地址的独立窗口/安装行为取决于系统。独立窗口可能不�
 
 ```sh
 node scripts/start.mjs  # 后台启动网页服务
+node scripts/service.mjs install  # 注册为 launchd 服务：登录时自启，退出后自动拉起
+                                  # （uninstall | restart | status；之后 start/stop 都经由 launchd）
 node scripts/stop.mjs   # 等待提交持久化后停止服务
 npm test
 npm run build
