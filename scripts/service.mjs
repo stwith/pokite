@@ -23,6 +23,18 @@ const launchctl = (...args) =>
 export function installed() {
   return fs.existsSync(plist);
 }
+// Whether the installed agent serves this state directory and checkout, so
+// start/stop with another POCKET_STATE_DIR (tests, second installs) stay manual.
+export function manages() {
+  let contents;
+  try {
+    contents = fs.readFileSync(plist, "utf8");
+  } catch {
+    return false;
+  }
+  return contents.includes(`<key>POCKET_STATE_DIR</key><string>${xml(stateDirectory())}</string>`) &&
+    contents.includes(`<string>${xml(path.join(root, "server/index.mjs"))}</string>`);
+}
 function printed() {
   try {
     return launchctl("print", target);

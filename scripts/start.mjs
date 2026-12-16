@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as service from "./service.mjs";
-if (service.installed()) {
+if (service.manages()) {
   try {
     const state = await service.start();
     console.log("Pokite ready (launchd), PID " + state.pid + ", port " + state.port);
