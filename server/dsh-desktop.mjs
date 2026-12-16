@@ -7,9 +7,11 @@ export function readDesktopHost(file) {
         (process.getuid && stat.uid !== process.getuid())) throw Error();
     const record = JSON.parse(fs.readFileSync(file, "utf8"));
     const url = new URL(record.url);
+    // DSH 0.3: a bridge-owned credential cookie on a bare loopback origin.
     if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" ||
-        !url.port || url.username || url.password || url.pathname !== "/" ||
-        !/^[A-Za-z0-9_-]+$/.test(url.searchParams.get("token") || "") ||
+        !url.port || url.username || url.password || url.pathname !== "/" || url.search ||
+        typeof record.cookie !== "string" ||
+        !/^pokite-dsh-bridge=[A-Za-z0-9_-]{43}$/.test(record.cookie) ||
         !Number.isSafeInteger(record.pid) || record.pid <= 0 ||
         typeof record.generation !== "string" || !record.generation) throw Error();
     process.kill(record.pid, 0);

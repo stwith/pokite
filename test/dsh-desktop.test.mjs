@@ -13,13 +13,27 @@ test("Desktop bridge publishes private credentials and preserves a newer generat
   try {
     const file = path.join(dir, "host.json");
     const disposers = [];
-    const ctx = { connection: { authenticatedUrl: base => base + "/?token=test" },
-      webServer: { protocol: "http:", port: 12345 },
+    const verifiers = [];
+    const peer = { principal: { kind: "owner" } };
+    const ctx = { webServer: { getOrigin: () => "http://127.0.0.1:12345" },
+      connection: { createPeer: ({ principal }) => (assert.equal(principal.kind, "owner"), peer),
+        authentication: { register: (provider) => verifiers.push(provider) } },
       on: (_, fn) => disposers.push(fn) };
     apply(ctx, { file });
-    assert.equal(readDesktopHost(file).origin, "http://127.0.0.1:12345");
+    const host = readDesktopHost(file);
+    assert.equal(host.origin, "http://127.0.0.1:12345");
+    assert.equal(host.url, "http://127.0.0.1:12345/");
+    // Only the published credential, alone, admits the owner Peer.
+    const admit = (cookie) => verifiers[0].authenticate({ headers: new Headers(cookie ? { cookie } : {}) });
+    assert.equal(admit(host.cookie), peer);
+    assert.equal(admit("other=1; " + host.cookie), peer);
+    assert.equal(admit(undefined), undefined);
+    assert.equal(admit(host.cookie.slice(0, -1) + "x"), undefined);
+    assert.equal(admit(host.cookie + "; " + host.cookie), undefined);
+    assert.equal(verifiers[0].authenticate({ headers: { cookie: host.cookie } }), peer);
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     apply(ctx, { file });
+    assert.notEqual(readDesktopHost(file).cookie, host.cookie);
     disposers[0]();
     assert.ok(readDesktopHost(file));
     disposers[1]();
@@ -31,8 +45,13 @@ test("Desktop discovery rejects remote addresses, dead processes, symlinks and p
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pokite-desktop-"));
   try {
     const file = path.join(dir, "host.json");
-    const valid = { pid: process.pid, generation: "one", url: "http://127.0.0.1:12345/?token=test" };
-    for (const record of [{ ...valid, url: "https://example.com/?token=test" }, { ...valid, pid: 2147483647 }]) {
+    const valid = { pid: process.pid, generation: "one", url: "http://127.0.0.1:12345/",
+      cookie: "pokite-dsh-bridge=" + "a".repeat(43) };
+    assert.ok(readDesktopHost((fs.writeFileSync(file, JSON.stringify(valid), { mode: 0o600 }), file)));
+    fs.unlinkSync(file);
+    for (const record of [{ ...valid, url: "https://example.com/" }, { ...valid, pid: 2147483647 },
+        { ...valid, url: "http://127.0.0.1:12345/?token=test" }, { ...valid, cookie: "other=" + "a".repeat(43) },
+        { ...valid, cookie: undefined }]) {
       fs.writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
       assert.throws(() => readDesktopHost(file), { code: "DSH_DESKTOP_UNAVAILABLE" });
     }
@@ -45,29 +64,24 @@ test("Desktop discovery rejects remote addresses, dead processes, symlinks and p
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("Desktop reconnect pairs on changed ports without replaying accepted prompts or using the old web endpoint", async () => {
+test("Desktop reconnect follows changed ports and credentials without replaying accepted prompts or using the old web endpoint", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pokite-desktop-"));
   const servers = [];
   const file = path.join(dir, "host.json");
   const dsh = new Dsh("http://127.0.0.1:1", { desktopStateFile: file, authFile: path.join(dir, "auth.json") });
   try {
     for (const generation of ["first", "second"]) {
-      let paired = 0;
+      const cookie = "pokite-dsh-bridge=" + generation.padEnd(43, "x");
       const server = http.createServer((req, res) => {
-        if (req.url === "/?token=" + generation) {
-          paired++;
-          res.writeHead(303, { "set-cookie": `auth=${generation}; Max-Age=3600`, location: "/" });
-        } else res.writeHead(req.headers.cookie === `auth=${generation}` ? 200 : 401);
+        res.writeHead(req.headers.cookie === cookie ? 200 : 401);
         res.end();
       });
       servers.push(server);
       await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-      fs.writeFileSync(file, JSON.stringify({ pid: process.pid, generation,
-        url: `http://127.0.0.1:${server.address().port}/?token=${generation}` }), { mode: 0o600 });
+      fs.writeFileSync(file, JSON.stringify({ pid: process.pid, generation, cookie,
+        url: `http://127.0.0.1:${server.address().port}/` }), { mode: 0o600 });
       assert.equal(await dsh.reachable(), true);
-      assert.equal(paired, 1);
       assert.equal(await dsh.reachable(), true);
-      assert.equal(paired, 1);
       dsh.acceptedPrompts.set("s\nrequest", Date.now());
     }
     assert.deepEqual(await dsh.send("s", "not replayed", "request"), { accepted: true });

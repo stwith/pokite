@@ -82,7 +82,7 @@ export class Dsh {
     this.statusCache.clear();
     this.base = host.origin;
     this.remote.base = host.origin;
-    this.auth = new DshAuth(host.origin, { file: this.auth.file, launchUrl: host.url });
+    this.auth = new DshAuth(host.origin, { file: this.auth.file, cookie: host.cookie });
     this.desktopGeneration = host.generation;
   }
   async rpc(method, args) {
