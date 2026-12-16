@@ -170,7 +170,7 @@ func bearer(_ owner: Identity) throws -> String {
     guard let encoded = (owner.config["oauth:tokenCacheV2"] ?? owner.config["oauth:tokenCache"]) as? String else { throw reject("Desktop login is unavailable", 401) }
     if encoded == cachedEncoded && cachedScope == owner.scope && cachedExpiry > Date().timeIntervalSince1970 * 1000 { return cachedBearer }
     var password = try readSafeStoragePassword()
-    defer { password.resetBytes(in: 0..<password.count) }
+    defer { password.resetBytes(in: password.startIndex..<password.endIndex) }
     let cache = try decrypt(encoded, password: password)
     var tokenCandidates: [(String,Double)] = []
     for (key, object) in cache {
@@ -260,15 +260,15 @@ func desktopCookie(name: String) throws -> String {
         let size = Int(sqlite3_column_bytes(statement,1))
         guard size > 3, size < 8192, let buffer = sqlite3_column_blob(statement,1) else { throw reject("Invalid Desktop session cookie",503) }
         var password = try readSafeStoragePassword()
-        defer { password.resetBytes(in:0..<password.count) }
+        defer { password.resetBytes(in:password.startIndex..<password.endIndex) }
         var plain = try decryptBytes(Data(bytes:buffer,count:size),password:password)
-        defer { plain.resetBytes(in:0..<plain.count) }
+        // Clear by index range: a sliced Data does not start at 0 (0..<count traps).
+        defer { plain.resetBytes(in:plain.startIndex..<plain.endIndex) }
         var digest = [UInt8](repeating:0,count:Int(CC_SHA256_DIGEST_LENGTH))
         let hostBytes = Array(host.utf8);_ = CC_SHA256(hostBytes,CC_LONG(hostBytes.count),&digest)
         // Chromium schema 24 binds encrypted cookie values to their host.
         guard plain.count > 32, plain.prefix(32) == Data(digest) else { throw reject("Desktop cookie host binding failed",503) }
-        plain.removeFirst(32)
-        guard let decoded=String(data:plain,encoding:.utf8),matches(decoded,format) else { throw reject("Unsupported Desktop session cookie format",503) }
+        guard let decoded=String(data:plain.dropFirst(32),encoding:.utf8),matches(decoded,format) else { throw reject("Unsupported Desktop session cookie format",503) }
         values.insert(decoded)
     }
     if values.isEmpty { throw reject("Desktop cookie unavailable",404) }

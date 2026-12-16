@@ -114,6 +114,20 @@ test("malformed/repeated pagination fails explicitly instead of claiming a compl
   });
   await assert.rejects(catalog.get(), /分页未推进/);
 });
+test("base64 session cursors (+ / =) advance and are sent URL-encoded", async () => {
+  const cursor = "eyJpZCI6InNlc3Npb25fMDEifQ+/ab==";
+  const routes = [];
+  const catalog = new ClaudeCloudCatalog("/missing", {
+    identity: async () => ({ account: "a", organization: "o" }),
+    request: async (route) => {
+      routes.push(route);
+      if (route.includes("projects_v2")) return { data: [], pagination: { has_more: false } };
+      return route.includes("cursor=") ? { data: [] } : { data: [], next_cursor: cursor };
+    },
+  });
+  await catalog.get();
+  assert.ok(routes.some((r) => r.endsWith("&cursor=" + encodeURIComponent(cursor))));
+});
 test("project pagination honors a smaller server page size instead of skipping projects", async () => {
   const offsets = [];
   const catalog = new ClaudeCloudCatalog("/missing", {

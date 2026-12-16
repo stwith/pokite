@@ -110,7 +110,7 @@ export class ClaudeCloudCatalog {
         }
         if (
           typeof next !== "string" ||
-          !/^[A-Za-z0-9_:-]{1,180}$/.test(next) ||
+          !/^[A-Za-z0-9_:+/=.-]{1,512}$/.test(next) ||
           seen.has(next)
         )
           throw failure("Claude 会话分页未推进");
