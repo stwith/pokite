@@ -109,6 +109,10 @@ export function userEvent(sessionId, requestId, text) {
     throw Error("Invalid message identity");
   if (typeof text !== "string" || !text.trim() || text.length > 50000)
     throw Error("Invalid message text");
+  // Same shape Claude's own Remote Control client sends. The server stamps
+  // client_platform from the request headers (set by the native broker), and
+  // Desktop credits only desktop_app input to its user; anything else is shown
+  // as "Message from another session" (origin peer/unknown).
   return {
     session_id: sessionId,
     events: [
@@ -116,7 +120,9 @@ export function userEvent(sessionId, requestId, text) {
         payload: {
           uuid: nativeRequestId(requestId),
           type: "user",
-          message: { role: "user", content: [{ type: "text", text }] },
+          session_id: sessionId.replace(/^cse_/, "session_"),
+          parent_tool_use_id: null,
+          message: { role: "user", content: text },
         },
       },
     ],

@@ -64,10 +64,12 @@ func validate(_ input: [String: Any]) throws -> Request {
     for event in events {
         guard Set(event.keys)==Set(["payload"]),let payload=event["payload"] as? [String:Any] else {throw reject("Invalid event")}
         if payload["type"] as? String == "user" {
-            guard events.count==1,Set(payload.keys)==Set(["uuid","type","message"]),let uuid=payload["uuid"] as? String,matches(uuid,"^[a-fA-F0-9-]{36}$"),
+            // The shape Claude's own Remote Control client sends (attribution comes from request headers).
+            guard events.count==1,Set(payload.keys)==Set(["uuid","type","message","session_id","parent_tool_use_id"]),
+                  let uuid=payload["uuid"] as? String,matches(uuid,"^[a-fA-F0-9-]{36}$"),
+                  payload["session_id"] as? String=="session_"+session.dropFirst(4),payload["parent_tool_use_id"] is NSNull,
                   let message=payload["message"] as? [String:Any],Set(message.keys)==Set(["role","content"]),message["role"] as? String=="user",
-                  let blocks=message["content"] as? [[String:Any]],blocks.count==1,Set(blocks[0].keys)==Set(["type","text"]),blocks[0]["type"] as? String=="text",
-                  let text=blocks[0]["text"] as? String,!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,text.utf16.count<=50000 else {throw reject("Invalid user message")}
+                  let text=message["content"] as? String,!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,text.utf16.count<=50000 else {throw reject("Invalid user message")}
         } else {
             guard payload["type"] as? String=="control_request",Set(payload.keys)==Set(["type","request_id","request"]),let requestId=payload["request_id"] as? String,matches(requestId,"^[A-Za-z0-9_-]{1,100}$"),let control=payload["request"] as? [String:Any] else {throw reject("Invalid control request")}
             guard let subtype=control["subtype"] as? String,!controlTypes.contains(subtype) else {throw reject("Duplicate setting control")}
@@ -205,13 +207,26 @@ func emitSubmitting(_ method: String) throws {
     print(String(data:data,encoding:.utf8)!);fflush(stdout)
 }
 var requestDeadline = Date.distantFuture
-func perform(_ route: String, _ method: String, _ body: [String: Any]?, _ owner: Identity, _ token: String, web: Bool = false) throws -> Any {
+// The identity headers Claude Desktop stamps on its own requests. The server attributes Remote
+// Control input to the user's app (client_platform) from these, not from the event body.
+let desktopClientHeaders: [String:String] = {
+    var headers = ["anthropic-client-platform":"desktop_app","anthropic-client-app":"com.anthropic.claudefordesktop",
+                   "anthropic-client-os-platform":"darwin","anthropic-client-os-version":ProcessInfo.processInfo.operatingSystemVersionString]
+    if let info = NSDictionary(contentsOfFile:"/Applications/Claude.app/Contents/Info.plist"),
+       let version = info["CFBundleShortVersionString"] as? String, matches(version,"^[0-9][0-9.]{0,40}$") { headers["anthropic-client-version"] = version }
+    return headers
+}()
+func perform(_ route: String, _ method: String, _ body: [String: Any]?, _ owner: Identity, _ token: String, web: Bool = false, desktop: Bool = false) throws -> Any {
     let remaining = requestDeadline.timeIntervalSinceNow
     guard remaining > 0 else { throw reject("Broker request deadline exceeded before submission",503) }
     var request = URLRequest(url: URL(string: (web ? "https://claude.ai" : "https://api.anthropic.com") + route)!)
     request.timeoutInterval = min(20,remaining)
     request.httpMethod = method
     for (key,value) in ["Authorization":"Bearer " + token,"Content-Type":"application/json","anthropic-version":"2023-06-01","anthropic-beta":"ccr-byoc-2025-07-29","anthropic-client-feature":"ccr","anthropic-client-platform":"web_claude_ai","x-organization-uuid":owner.organization] { request.setValue(value, forHTTPHeaderField: key) }
+    // API calls carry Desktop's own credentials, so they name Desktop's platform: the server stamps
+    // Remote Control input with it, and Desktop credits only desktop_app input to its user.
+    if !web || desktop { for (key,value) in desktopClientHeaders { request.setValue(value, forHTTPHeaderField:key) } }
+    if web && desktop { request.setValue("https://claude.ai", forHTTPHeaderField:"Origin") }
     if web { request.setValue(nil, forHTTPHeaderField:"Authorization");request.setValue("sessionKey=" + token,forHTTPHeaderField:"Cookie") }
     if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
     let done = DispatchSemaphore(value: 0)
@@ -276,6 +291,23 @@ func desktopCookie(name: String) throws -> String {
     return values.first!
 }
 var verifiedWebCookie = "", verifiedWebAccount = "", verifiedWebAt = Date.distantPast
+func verifiedWebSession(_ owner: Identity) throws -> String {
+    let cookie=try desktopCookie(name:"sessionKey")
+    if verifiedWebCookie != cookie || verifiedWebAccount != owner.account || verifiedWebAt.timeIntervalSinceNow < -300 {
+        guard let account=try perform("/api/account","GET",nil,owner,cookie,web:true) as? [String:Any],
+              (account["uuid"] as? String ?? (account["account"] as? [String:Any])?["uuid"] as? String)==owner.account else {throw reject("Desktop web account mismatch",409)}
+        verifiedWebCookie=cookie;verifiedWebAccount=owner.account;verifiedWebAt=Date()
+    }
+    return cookie
+}
+// A typed message goes the way Desktop's own Remote Control client sends it: to claude.ai with the
+// Desktop web session and Desktop's client headers. The server credits client_platform from that
+// path only; the OAuth API path leaves it unset and Desktop then shows the input as a peer's.
+func webUserMessage(_ request: Request, _ owner: Identity) throws -> Any {
+    let cookie=try verifiedWebSession(owner)
+    guard try identity().scope==owner.scope else {throw reject("Desktop account changed",409)}
+    return try perform(request.route,"POST",request.body,owner,cookie,web:true,desktop:true)
+}
 var modelCatalogCache: [String:([String:Any],Date)] = [:]
 func bootstrapRoute(_ owner: Identity) -> String { "/api/bootstrap/" + owner.organization + "/app_start?statsig_hashing_algorithm=djb2&growthbook_format=sdk&include_system_prompts=false" }
 func modelCatalog(_ owner: Identity) throws -> [String:Any] {
@@ -387,7 +419,9 @@ func handle(_ input: [String: Any]) throws -> Any {
     }
     let before = try identity(); try allow(request,before)
     guard before.scope == owner.scope else { throw reject("Claude account changed",409) }
-    let result: Any = request.route == "/api/oauth/profile" ? ["ok":true,"account":owner.account,"organization":owner.organization] : try perform(request.route, request.method, request.body, owner, token)
+    let userMessage = request.method == "POST" && (request.body?["events"] as? [[String:Any]] ?? []).contains { ($0["payload"] as? [String:Any])?["type"] as? String == "user" }
+    let result: Any = request.route == "/api/oauth/profile" ? ["ok":true,"account":owner.account,"organization":owner.organization]
+        : userMessage ? try webUserMessage(request, owner) : try perform(request.route, request.method, request.body, owner, token)
     let after: Identity
     do { after = try identity() } catch { throw Failure(message:"Desktop identity could not be rechecked",status:409,delivery:request.method == "GET" ? "not-sent" : "unknown") }
     guard after.scope == owner.scope else { throw Failure(message:"Claude account changed",status:409,delivery:request.method == "GET" ? "not-sent" : "unknown") }
@@ -402,7 +436,7 @@ func selfTest() throws {
     let decoded = try decrypt("djEwND+7ZYxMA8JSlgHMhaByTlX6C9zP7I4Jg3dDfJ5s3LU=", password: Data("fixture-password".utf8))
     guard decoded["fixture"] as? String == "decoded" else { throw reject("Self-test failed credential decoding",500) }
     let valid: [String:Any] = ["id":"fixture","method":"GET","route":"/v1/code/sessions/cse_example/events?limit=100","scope":"account:org"]
-    let post: [String:Any] = ["id":"fixture", "method":"POST", "route":"/v1/code/sessions/cse_example/events", "scope":"account:org", "body":["session_id":"cse_example", "events":[["payload":["uuid":"00000000-0000-0000-0000-000000000000", "type":"user", "message":["role":"user", "content":[["type":"text", "text":"fixture"]]]]]]]]
+    let post: [String:Any] = ["id":"fixture", "method":"POST", "route":"/v1/code/sessions/cse_example/events", "scope":"account:org", "body":["session_id":"cse_example", "events":[["payload":["uuid":"00000000-0000-0000-0000-000000000000", "type":"user", "session_id":"session_example", "parent_tool_use_id":NSNull(), "message":["role":"user", "content":"fixture"]]]]]]
     _ = try validate(post)
     var badPost = post; badPost["method"] = "DELETE"
     do { _ = try validate(badPost); throw reject("Self-test accepted a destructive method",500) } catch let e as Failure { if e.status == 500 { throw e } }

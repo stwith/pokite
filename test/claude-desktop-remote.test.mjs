@@ -133,6 +133,14 @@ test("Cowork parser keeps visible chronological messages and receipt identities"
     userEvent("cse_1", "request-1", "hello").events[0].payload.uuid,
     nativeRequestId("request-1"),
   );
+  // Desktop credits the user only for the Remote Control client shape.
+  const { uuid, ...attribution } = userEvent("cse_1", "request-1", "hello").events[0].payload;
+  assert.deepEqual(attribution, {
+    type: "user",
+    session_id: "session_1",
+    parent_tool_use_id: null,
+    message: { role: "user", content: "hello" },
+  });
 });
 
 test("Cowork adapter discovers metadata only, pages history, sends to same session and rejects unknown IDs", async () => {
@@ -229,7 +237,7 @@ test("Cowork adapter discovers metadata only, pages history, sends to same sessi
     const sent = calls.find((c) => c.options.method === "POST");
     assert.equal(sent.options.body.session_id, "cse_Ab1");
     assert.equal(
-      sent.options.body.events[0].payload.message.content[0].text,
+      sent.options.body.events[0].payload.message.content,
       "hello",
     );
     waiting = true;
