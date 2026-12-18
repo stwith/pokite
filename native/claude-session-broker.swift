@@ -451,27 +451,29 @@ if CommandLine.arguments == [CommandLine.arguments[0], "--version"] { print("pok
 if CommandLine.arguments == [CommandLine.arguments[0], "--self-test"] { do { try selfTest();exit(0) } catch { fputs("Broker self-test failed\n",stderr);exit(1) } }
 guard CommandLine.arguments.count == 1, isatty(STDIN_FILENO) == 0, isatty(STDOUT_FILENO) == 0 else { exit(64) }
 // Only bounded JSON requests/responses. There is deliberately no key/token export operation.
-while let line = readLine() {
-    var output: [String:Any] = [:]
-    do {
-        guard line.utf8.count <= 512 * 1024, let data=line.data(using:.utf8), let input=try JSONSerialization.jsonObject(with:data) as? [String:Any] else { throw reject("Invalid broker input") }
-        output["id"]=input["id"] as? String ?? "invalid"
-        _ = try validate(input)
-        guard let deadline=input["deadline"] as? Double, deadline.isFinite,
-              deadline > Date().timeIntervalSince1970 * 1000 else {
-            throw Failure(message:"Cowork request expired before starting",status:408,delivery:"not-sent")
+// Foundation autoreleases JSON, URLSession and file objects; this loop has no
+// run loop to drain them, so each request needs its own pool or memory grows forever.
+while let line = readLine() { autoreleasepool {
+        var output: [String:Any] = [:]
+        do {
+            guard line.utf8.count <= 512 * 1024, let data=line.data(using:.utf8), let input=try JSONSerialization.jsonObject(with:data) as? [String:Any] else { throw reject("Invalid broker input") }
+            output["id"]=input["id"] as? String ?? "invalid"
+            _ = try validate(input)
+            guard let deadline=input["deadline"] as? Double, deadline.isFinite,
+                  deadline > Date().timeIntervalSince1970 * 1000 else {
+                throw Failure(message:"Cowork request expired before starting",status:408,delivery:"not-sent")
+            }
+            let started:[String:Any] = ["event":"started","id":output["id"]!]
+            let startedData = try JSONSerialization.data(withJSONObject:started)
+            print(String(data:startedData,encoding:.utf8)!);fflush(stdout)
+            currentRequestID = output["id"] as? String ?? ""
+            requestDeadline = Date(timeIntervalSinceNow:50)
+            output["result"]=try handle(input)
+        } catch let error as Failure {
+            output["error"]=["message":error.message,"status":error.status,"delivery":error.delivery]
+        } catch {
+            output["error"]=["message":"Cowork broker could not read the current Desktop state","status":503,"delivery":"not-sent"]
         }
-        let started:[String:Any] = ["event":"started","id":output["id"]!]
-        let startedData = try JSONSerialization.data(withJSONObject:started)
-        print(String(data:startedData,encoding:.utf8)!);fflush(stdout)
-        currentRequestID = output["id"] as? String ?? ""
-        requestDeadline = Date(timeIntervalSinceNow:50)
-        output["result"]=try handle(input)
-    } catch let error as Failure {
-        output["error"]=["message":error.message,"status":error.status,"delivery":error.delivery]
-    } catch {
-        output["error"]=["message":"Cowork broker could not read the current Desktop state","status":503,"delivery":"not-sent"]
-    }
-    if let data=try? JSONSerialization.data(withJSONObject:output), let text=String(data:data,encoding:.utf8) { print(text);fflush(stdout) }
-}
+        if let data=try? JSONSerialization.data(withJSONObject:output), let text=String(data:data,encoding:.utf8) { print(text);fflush(stdout) }
+} }
 network.invalidateAndCancel()
